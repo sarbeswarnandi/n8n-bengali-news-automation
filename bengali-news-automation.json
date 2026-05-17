@@ -1,0 +1,774 @@
+{
+  "name": "bengali-news-automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -320,
+        48
+      ],
+      "id": "8b021ab5-63ef-4c38-9ef2-40b7a315a53d",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "url": "https://news.google.com/rss/search?q=Bankura+West+Bengal",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        32,
+        144
+      ],
+      "id": "45699bba-0d65-4355-80c5-882d7230a2c8",
+      "name": "RSS Bankura WB"
+    },
+    {
+      "parameters": {
+        "numberInputs": 5
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        240,
+        32
+      ],
+      "id": "6617dd47-a2a3-4dd2-bdee-0d8b3fc6a3c2",
+      "name": "Merge RSS Feeds"
+    },
+    {
+      "parameters": {
+        "jsCode": "const seen = new Set();\nconst filtered = [];\n\n// Normalize titles\nfunction normalizeTitle(title) {\n  return title\n    .toLowerCase()\n    .replace(/[^\\w\\s]/g, '')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\nfor (const item of items) {\n\n  const title = item.json.title || '';\n  const desc = item.json.contentSnippet || item.json.content || '';\n  const link = item.json.link || '';\n  const date = item.json.pubDate || '';\n\n  // Combined searchable text\n  const text = `${title} ${desc}`.toLowerCase();\n\n  // Normalize title\n  const normalized = normalizeTitle(title);\n\n  // Skip duplicate titles\n  if (seen.has(normalized)) {\n    continue;\n  }\n\n  seen.add(normalized);\n\n  // Broader keywords\n  const keywords = [\n\n    // English\n    'bankura',\n    'bishnupur',\n    'sonamukhi',\n    'kotulpur',\n    'indpur',\n    'west bengal',\n    'purulia',\n    'birbhum',\n    'bardhaman',\n\n    // Bengali\n    'বাঁকুড়া',\n    'বিষ্ণুপুর',\n    'সোনামুখী',\n    'কোতুলপুর',\n    'ইন্দপুর',\n    'পশ্চিমবঙ্গ'\n  ];\n\n  // Unsafe content\n  const blocked = [\n\n    // English\n    'riot',\n    'hate',\n    'violence',\n    'communal',\n    'terror',\n    'murder',\n\n    // Bengali\n    'দাঙ্গা',\n    'হিংসা',\n    'সন্ত্রাস',\n    'খুন'\n  ];\n\n  // Relevance check\n  const relevant = keywords.some(keyword =>\n    text.includes(keyword)\n  );\n\n  // Unsafe check\n  const bad = blocked.some(keyword =>\n    text.includes(keyword)\n  );\n\n  // TEMP: relaxed filter\n  // Commented because many RSS feeds miss keywords\n  /*\n  if (!relevant) {\n    continue;\n  }\n  */\n\n  // Skip unsafe news\n  if (bad) {\n    continue;\n  }\n\n  // Add filtered news\n  filtered.push({\n    json: {\n      headline: title,\n      description: desc,\n      link: link,\n      publish_date: date\n    }\n  });\n}\n\n// Sort latest first safely\nfiltered.sort((a, b) => {\n\n  const dateA = a.json.publish_date\n    ? new Date(a.json.publish_date).getTime()\n    : 0;\n\n  const dateB = b.json.publish_date\n    ? new Date(b.json.publish_date).getTime()\n    : 0;\n\n  return dateB - dateA;\n});\n\n// Keep latest 5 posts\nreturn filtered.slice(0, 5);"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        544,
+        80
+      ],
+      "id": "2d76cc6c-4c16-48e5-ad94-d76d7bbb01ea",
+      "name": "Filter + Deduplicate"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_OPENROUTER_API_KEY"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"model\": \"openai/gpt-3.5-turbo\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are a Bengali local news social media writer.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Rewrite this news into a short engaging Bengali Instagram/Facebook post.\\n\\nHeadline: {{$json[\\\"headline\\\"]}}\\n\\nDescription: {{$json[\\\"description\\\"]}}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        656,
+        272
+      ],
+      "id": "5c66d94e-553c-4c0b-81f0-fadcaab64de1",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6389719e-f965-400b-9f65-f75271518998",
+              "name": "headline",
+              "value": "={{$json[\"headline\"] || $json[\"choices\"][0][\"message\"][\"content\"]}}",
+              "type": "string"
+            },
+            {
+              "id": "b8d10121-0bc6-4d1c-b810-c52df33c2e3c",
+              "name": "description",
+              "value": "={{$json[\"description\"] || $json[\"choices\"][0][\"message\"][\"content\"]}}",
+              "type": "string"
+            },
+            {
+              "id": "7bbe1a52-cd89-4691-ba02-02f313cd723e",
+              "name": "link",
+              "value": "={{$item(0).$node[\"Filter + Deduplicate\"].json[\"link\"]}}",
+              "type": "string"
+            },
+            {
+              "id": "47fc7543-82ea-4ada-b1af-f1ffd7697828",
+              "name": "publish_date",
+              "value": "={{$item(0).$node[\"Filter + Deduplicate\"].json[\"date\"]}}",
+              "type": "string"
+            },
+            {
+              "id": "edda22eb-5bc8-4ae7-a2d1-09f075c12986",
+              "name": "caption",
+              "value": "={{$json.choices[0].message.content}}",
+              "type": "string"
+            },
+            {
+              "id": "a337840d-6335-4489-ba42-06203f9770ba",
+              "name": "status",
+              "value": "pending",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        960,
+        96
+      ],
+      "id": "29ffbfdd-dc77-4d99-a72a-965acf6936ff",
+      "name": "Format Post"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {
+          "includeUnpaired": true
+        }
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        800,
+        112
+      ],
+      "id": "143ae5f3-0953-4cbc-8fc6-ba7499534c8c",
+      "name": "ombine AI + RSS"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "34b486d5-0a7a-4882-bf4d-be6e9c4b3e4b",
+              "leftValue": "={{ ((Date.now() - new Date($json.pubDate).getTime()) / (1000 * 60 * 60)) < 24 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        400,
+        80
+      ],
+      "id": "f813e0a6-abfc-4a5c-868e-1d5c9fbfad1f",
+      "name": "Filter"
+    },
+    {
+      "parameters": {
+        "url": "https://bengali.abplive.com/home/feed",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        32,
+        304
+      ],
+      "id": "ce983b34-5594-4085-a242-27fa5c564b2a",
+      "name": "ABP rss"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "1Ay6bsj_TOzfFvDQwfuj0EQQrO8MZOFJks7b_pzPUhnE",
+          "mode": "list",
+          "cachedResultName": "bqa_n8n",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1Ay6bsj_TOzfFvDQwfuj0EQQrO8MZOFJks7b_pzPUhnE/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1Ay6bsj_TOzfFvDQwfuj0EQQrO8MZOFJks7b_pzPUhnE/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "link"
+          ],
+          "schema": [
+            {
+              "id": "headline",
+              "displayName": "headline",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "description",
+              "displayName": "description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "link",
+              "displayName": "link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "publish_date",
+              "displayName": "publish_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "caption",
+              "displayName": "caption",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "shown",
+              "displayName": "shown",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1136,
+        80
+      ],
+      "id": "f568808c-3dd3-4577-9d91-ea512e2cf3cf",
+      "name": "Append or update row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Google Sheets api",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://image.pollinations.ai/prompt/{{$json.caption}}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "image"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1792,
+        80
+      ],
+      "id": "e837f85a-97e9-42e4-b067-8f745fdd45c6",
+      "name": "Generate AI Image"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1Ay6bsj_TOzfFvDQwfuj0EQQrO8MZOFJks7b_pzPUhnE",
+          "mode": "list",
+          "cachedResultName": "bqa_n8n",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1Ay6bsj_TOzfFvDQwfuj0EQQrO8MZOFJks7b_pzPUhnE/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1Ay6bsj_TOzfFvDQwfuj0EQQrO8MZOFJks7b_pzPUhnE/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1312,
+        -208
+      ],
+      "id": "9c3c550e-16d9-439d-a21c-2b216ff3380d",
+      "name": "Get row(s) in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "xYeTEmEhpdAefpxo",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = items.map(i => i.json);\n\n// Keep only unseen posts\nconst pending = rows.filter(r => {\n  return !r.shown || r.shown !== 'yes';\n});\n\n// Sort latest first\npending.sort((a, b) => {\n  const dateA = new Date(a.publish_date || 0).getTime();\n  const dateB = new Date(b.publish_date || 0).getTime();\n\n  return dateB - dateA;\n});\n\n// Select one latest news\nconst selected = pending[0];\n\nif (!selected) {\n  return [];\n}\n\nreturn [\n  {\n    json: selected\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        96
+      ],
+      "id": "0646e2fe-5d6f-4ce7-bac6-de2ed36f0e89",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "key",
+              "value": "AIzaSyA2A58-XVjxS87wavchRSsHzKvyUtV8g0c"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [\n    {\n      \"parts\": [\n        {\n          \"text\": \"Generate a professional news thumbnail for this headline: {{ $node['Code in JavaScript'].json['headline'] }}\"\n        }\n      ]\n    }\n  ]\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1792,
+        -96
+      ],
+      "id": "91c6c05d-264d-439a-b472-5d602e89ac3f",
+      "name": "Generate Gemini Image",
+      "retryOnFail": false,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "amount": 60
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1552,
+        -96
+      ],
+      "id": "914f6bb0-db4c-4501-8fb6-ff4e051da1fe",
+      "name": "Wait",
+      "webhookId": "9cf95087-ed65-4639-8518-796a85c6d8d8"
+    },
+    {
+      "parameters": {
+        "operation": "sendPhoto",
+        "chatId": "-1003739478759",
+        "binaryData": true,
+        "binaryPropertyName": "image",
+        "additionalFields": {
+          "caption": "=শিরোনাম: {{$json[\"headline\"]}}\n\nবর্ণনা: {{$json[\"description\"]}}\n\n#BengaliNews #LocalNews #CommunityUpdates #StayInformed"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2224,
+        32
+      ],
+      "id": "533fe95d-3a7e-4731-90dc-0a9d67bbe3da",
+      "name": "Send a photo message",
+      "webhookId": "fd895cbe-919b-4f83-9bcb-14a2f31170e6",
+      "credentials": {
+        "telegramApi": {
+          "id": "hKfTEiDyBD5edCZ8",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://www.sangbadpratidin.in/feed",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        32,
+        -176
+      ],
+      "id": "bb8de8dc-8a42-426b-a499-6394065bdd0d",
+      "name": "pratidin"
+    },
+    {
+      "parameters": {
+        "url": "https://tv9bangla.com/feed",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        32,
+        464
+      ],
+      "id": "42289ddc-3ade-4b7d-9334-d443877d71fb",
+      "name": "tv9"
+    },
+    {
+      "parameters": {
+        "url": "https://kolkata24x7.in/feed/",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        32,
+        -16
+      ],
+      "id": "2a0187cf-06be-46d6-91c6-db9d02df1064",
+      "name": "kolkata24x7"
+    },
+    {
+      "parameters": {
+        "chatId": "-1003739478759",
+        "text": "=📰 {{$json[\"headline\"]}}\n\n{{$json[\"description\"]}}\n\n🔗 বিস্তারিত:\n{{$json[\"link\"]}}\n",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2224,
+        240
+      ],
+      "id": "31441c12-7eca-4ecd-8cb1-0d9a8dec5b83",
+      "name": "Send Text News",
+      "webhookId": "9c9c7b55-2d6b-4112-9ad7-ef730b6516f3",
+      "credentials": {
+        "telegramApi": {
+          "id": "hKfTEiDyBD5edCZ8",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "pratidin",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "RSS Bankura WB",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "kolkata24x7",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "ABP rss",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "tv9",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RSS Bankura WB": {
+      "main": [
+        [
+          {
+            "node": "Merge RSS Feeds",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge RSS Feeds": {
+      "main": [
+        [
+          {
+            "node": "Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter + Deduplicate": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "ombine AI + RSS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "ombine AI + RSS",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "ombine AI + RSS": {
+      "main": [
+        [
+          {
+            "node": "Format Post",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter": {
+      "main": [
+        [
+          {
+            "node": "Filter + Deduplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ABP rss": {
+      "main": [
+        [
+          {
+            "node": "Merge RSS Feeds",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Format Post": {
+      "main": [
+        [
+          {
+            "node": "Append or update row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append or update row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet": {
+      "main": [
+        []
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Send Text News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate AI Image": {
+      "main": [
+        [
+          {
+            "node": "Send a photo message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Gemini Image": {
+      "main": [
+        [
+          {
+            "node": "Send a photo message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Generate Gemini Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "pratidin": {
+      "main": [
+        [
+          {
+            "node": "Merge RSS Feeds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "tv9": {
+      "main": [
+        [
+          {
+            "node": "Merge RSS Feeds",
+            "type": "main",
+            "index": 4
+          }
+        ]
+      ]
+    },
+    "kolkata24x7": {
+      "main": [
+        [
+          {
+            "node": "Merge RSS Feeds",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "2998f1b1-608f-4bbe-92eb-95a9f3ed0059",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "e1623b82d53e8cb227a3cf9a115eb50d3be49af74c3af054b9753477717a5936"
+  },
+  "id": "BqijN6WX4YwpPnYQ",
+  "tags": []
+}
